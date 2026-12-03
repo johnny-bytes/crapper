@@ -21,6 +21,7 @@ EXTENSIONS = {
     ".rs": "rust",
     ".py": "python",
     ".swift": "swift",
+    ".php": "php",
 }
 
 SKIP_DIRS = {
@@ -49,6 +50,7 @@ SKIP_DIRS = {
 TEST_DIRS = {"test", "tests", "spec", "specs", "__tests__"}
 
 GO_TEST_SUFFIX = "_test.go"
+PHP_TEST_SUFFIX = "Test.php"
 CLOJURE_TEST_SUFFIXES = ("_test.clj", "_test.cljc", "_test.cljs", "_test.bb")
 JS_TEST_SUFFIXES = (
     ".test.ts",
@@ -91,7 +93,7 @@ def _swift_test(file_path: Path) -> bool:
 def is_test_file(path: str | Path) -> bool:
     file_path = Path(path)
     name = file_path.name
-    if name.endswith(GO_TEST_SUFFIX):
+    if name.endswith(GO_TEST_SUFFIX) or name.endswith(PHP_TEST_SUFFIX):
         return True
     if name.endswith(CLOJURE_TEST_SUFFIXES):
         return True

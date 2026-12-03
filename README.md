@@ -1,6 +1,6 @@
 # crapper
 
-CRAP scores for Clojure, Java, Go, TypeScript, Rust, Python, and Swift. One run detects the language of each source file, applies that language's complexity and coverage rules, and writes the snapshot [uml-viewer](https://github.com/unclebob/uml-viewer) already reads.
+CRAP scores for Clojure, Java, Go, TypeScript, Rust, Python, Swift, and PHP. One run detects the language of each source file, applies that language's complexity and coverage rules, and writes the snapshot [uml-viewer](https://github.com/unclebob/uml-viewer) already reads.
 
 The formula is the one from [crap4clj](https://github.com/unclebob/crap4clj), [crap4java](https://github.com/unclebob/crap4java), and [crap4go](https://github.com/unclebob/crap4go):
 
@@ -53,6 +53,7 @@ uml-viewer groups entries by `:namespace` and joins each operation on `:name`. `
 | Rust | `crate::module`, or `crate::module::Type` | the function or method name |
 | Python | the dotted module path, or `module.Class` | the function or method name |
 | Swift | the module, or `Module.Type` | the function, method, initializer, subscript, or property |
+| PHP | the namespace (`App\Foo`), or `App\Foo\Class`; the dotted file path for a function outside any namespace | the function or method name |
 
 Rename or move is a new entry. There is no identity matching across runs.
 
@@ -76,6 +77,8 @@ Entries are top-level functions, methods on classes, structs, enums, actors, ext
 
 The namespace is the module, or `Module.Type` for a member (`Module.Outer.Inner` for a nested type, `Module.Array` for an extension). The module is the SwiftPM target whose path contains the file, otherwise the directory under `Sources/`, otherwise the nearest `.xcworkspace`, or an `.xcodeproj` when that directory has no workspace, otherwise the dotted directory path with `src/` removed. uml-viewer groups on that namespace and joins `:name`. mutator uses the same function list, including each entry's byte span, so a nested closure's mutations belong to the enclosing function.
 
+PHP counts `if`, `elseif`, `for`, `foreach`, `while`, `do`, `catch`, `? :` and the short `?:`, each `switch` case and `default`, each `match` arm including `default`, `&&` / `||` / `and` / `or`, `??`, and `?->`. Methods of classes, traits, and enums, and top-level functions, are entries, `__construct` included. Closures, arrow functions, and nested functions stay inside the enclosing function. Methods of an anonymous class are omitted. `*Test.php` files are tests. Coverage is the statement lines of PHPUnit's Clover report, run with Pest when `vendor/bin/pest` exists and PHPUnit otherwise, in the nearest directory that contains `composer.json`. The run sets `XDEBUG_MODE=coverage`; the project needs pcov or Xdebug, or no report is written and PHP scores 0%. A method on one line is scored by Clover's method line, which takes the place of that line's statement.
+
 ## Coverage commands
 
 By default a run deletes the previous report for each language it is about to measure and regenerates it:
@@ -89,6 +92,7 @@ By default a run deletes the previous report for each language it is about to me
 | Rust | `cargo llvm-cov` or `cargo tarpaulin`, per Cargo package | `target/coverage/rust/lcov.info` |
 | Python | `coverage run` with pytest or unittest, then `coverage lcov` | `target/coverage/python/lcov.info` |
 | Swift | `swift test --enable-code-coverage`, then `llvm-cov export` (JSON by default); or `xcodebuild test -enableCodeCoverage YES` and `xcrun xccov view --report --json` | `target/coverage/swift/**/*.json` |
+| PHP | `vendor/bin/pest` or `vendor/bin/phpunit` with `--coverage-clover`, per Composer package | `target/coverage/php/clover.xml` |
 
 A missing tool or a failed test run scores that language at 0% and still writes the snapshot. Pass `--coverage-command` to replace those defaults with one command of your own. `--no-coverage` is the run that leaves coverage and CRAP as N/A.
 
