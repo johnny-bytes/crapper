@@ -1,4 +1,4 @@
-"""Shared tree-sitter helpers for Java, Go, TypeScript, Rust, Python, Swift, and PHP."""
+"""Shared tree-sitter helpers for Java, Go, TypeScript, Rust, Python, Swift, PHP, and Dart."""
 
 from functools import lru_cache
 from pathlib import Path

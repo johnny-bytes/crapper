@@ -1,6 +1,7 @@
 """Find source files and decide which language each one is written in."""
 
 import os
+from functools import lru_cache
 from pathlib import Path
 
 EXTENSIONS = {
@@ -22,6 +23,7 @@ EXTENSIONS = {
     ".py": "python",
     ".swift": "swift",
     ".php": "php",
+    ".dart": "dart",
 }
 
 SKIP_DIRS = {
@@ -45,12 +47,23 @@ SKIP_DIRS = {
     ".build",
     ".swiftpm",
     "DerivedData",
+    ".dart_tool",
 }
 
 TEST_DIRS = {"test", "tests", "spec", "specs", "__tests__"}
 
 GO_TEST_SUFFIX = "_test.go"
 PHP_TEST_SUFFIX = "Test.php"
+DART_TEST_SUFFIX = "_test.dart"
+DART_GENERATED_SUFFIXES = (
+    ".g.dart",
+    ".freezed.dart",
+    ".mocks.dart",
+    ".gr.dart",
+    ".config.dart",
+)
+L10N_DIR = "lib/l10n"
+L10N_FILE = "app_localizations"
 CLOJURE_TEST_SUFFIXES = ("_test.clj", "_test.cljc", "_test.cljs", "_test.bb")
 JS_TEST_SUFFIXES = (
     ".test.ts",
@@ -93,7 +106,7 @@ def _swift_test(file_path: Path) -> bool:
 def is_test_file(path: str | Path) -> bool:
     file_path = Path(path)
     name = file_path.name
-    if name.endswith(GO_TEST_SUFFIX) or name.endswith(PHP_TEST_SUFFIX):
+    if name.endswith((GO_TEST_SUFFIX, PHP_TEST_SUFFIX, DART_TEST_SUFFIX)):
         return True
     if name.endswith(CLOJURE_TEST_SUFFIXES):
         return True
@@ -108,6 +121,73 @@ def is_test_file(path: str | Path) -> bool:
     return any(part in TEST_DIRS for part in file_path.parts)
 
 
+def _yaml_value(text: str, key: str) -> str | None:
+    for raw in text.splitlines():
+        line = raw.split(" #", 1)[0].rstrip()
+        if line.startswith(f"{key}:"):
+            value = line[len(key) + 1 :].strip().strip("'\"")
+            return value or None
+    return None
+
+
+@lru_cache(maxsize=None)
+def _l10n_output(package: Path) -> tuple[str, str] | None:
+    """gen-l10n's output directory and file stem from `l10n.yaml`.
+
+    Without `output-dir`, gen-l10n writes next to the ARB files.
+    """
+
+    config = package / "l10n.yaml"
+    if not config.is_file():
+        return None
+    text = config.read_text(encoding="utf-8", errors="replace")
+    directory = _yaml_value(text, "output-dir") or _yaml_value(text, "arb-dir") or L10N_DIR
+    file = _yaml_value(text, "output-localization-file") or f"{L10N_FILE}.dart"
+    return directory.strip("/"), Path(file).stem
+
+
+def _pubspec_dir(file_path: Path) -> Path | None:
+    for directory in file_path.parents:
+        if (directory / "pubspec.yaml").is_file():
+            return directory
+    return None
+
+
+def _l10n_file(name: str, stem: str) -> bool:
+    return name.startswith(stem) and name.endswith(".dart")
+
+
+def _configured_l10n(file_path: Path) -> bool:
+    if not file_path.is_file():
+        return False
+    package = _pubspec_dir(file_path.resolve())
+    output = _l10n_output(package) if package is not None else None
+    if output is None:
+        return False
+    directory, stem = output
+    parent = file_path.resolve().parent
+    return parent == package / directory and _l10n_file(file_path.name, stem)
+
+
+def _under_lib_generated(file_path: Path) -> bool:
+    parents = file_path.parent.parts
+    return any(parents[i : i + 2] == ("lib", "generated") for i in range(len(parents)))
+
+
+def is_generated_file(path: str | Path) -> bool:
+    """Dart sources that build_runner, intl, or gen-l10n write."""
+
+    file_path = Path(path)
+    name = file_path.name
+    if file_path.suffix != ".dart":
+        return False
+    if name.endswith(DART_GENERATED_SUFFIXES) or _under_lib_generated(file_path):
+        return True
+    if file_path.parent.parts[-2:] == ("lib", "l10n") and _l10n_file(name, L10N_FILE):
+        return True
+    return _configured_l10n(file_path)
+
+
 def _walk(root: Path) -> list[Path]:
     if not root.exists():
         return []
@@ -120,7 +200,7 @@ def _walk(root: Path) -> list[Path]:
         ]
         for name in filenames:
             path = Path(dirpath) / name
-            if language_of(path) is None or is_test_file(path):
+            if language_of(path) is None or is_test_file(path) or is_generated_file(path):
                 continue
             found.append(path)
     return found

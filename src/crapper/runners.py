@@ -75,7 +75,7 @@ def _remove_file(path: Path) -> None:
         path.unlink()
 
 
-_COVERAGE_DIRS = {"typescript", "rust", "go", "python", "php"}
+_COVERAGE_DIRS = {"typescript", "rust", "go", "python", "php", "dart"}
 
 
 def _outside_language_dirs(coverage: Path, path: Path) -> bool:
@@ -935,6 +935,135 @@ def _cover_php(root: Path, files: list[Path]) -> None:
             _warn(f"PHP tests exited {code} in {package}. Coverage was still recorded.")
 
 
+def dart_packages(root: Path, files: list[Path]) -> list[Path]:
+    root = root.resolve()
+    return [
+        package.resolve()
+        for package in _modules_with(files, ".dart", "pubspec.yaml", root)
+    ]
+
+
+def _yaml_lines(text: str) -> list[tuple[int, str]]:
+    found = []
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].rstrip()
+        if line.strip():
+            found.append((len(line) - len(line.lstrip()), line.strip()))
+    return found
+
+
+def _sdk_flutter(text: str) -> bool:
+    return text.replace(" ", "").replace('"', "").replace("'", "") == "sdk:flutter"
+
+
+def uses_flutter(package: Path) -> bool:
+    """True when `dependencies` names the Flutter SDK, so `dart test` cannot run it."""
+
+    path = package / "pubspec.yaml"
+    if not path.is_file():
+        return False
+    section = None
+    flutter_indent = None
+    for indent, text in _yaml_lines(path.read_text(encoding="utf-8", errors="replace")):
+        if indent == 0:
+            section = text
+            flutter_indent = None
+        elif section != "dependencies:":
+            continue
+        elif flutter_indent is not None and indent > flutter_indent:
+            if _sdk_flutter(text):
+                return True
+        elif text.startswith("flutter:"):
+            if _sdk_flutter(text[len("flutter:") :].strip().strip("{}")):
+                return True
+            flutter_indent = indent
+        else:
+            flutter_indent = None
+    return False
+
+
+def _fvm_pinned(package: Path, root: Path) -> bool:
+    current = package.resolve()
+    root = root.resolve()
+    while True:
+        if (current / ".fvmrc").is_file() or (current / ".fvm").is_dir():
+            return True
+        if current == root or current.parent == current:
+            return False
+        current = current.parent
+
+
+def dart_command(package: Path, root: Path) -> list[str]:
+    """`flutter test` for a Flutter package, else package:coverage's runner.
+
+    Both write `coverage/lcov.info` in the package. A project pinned with
+    FVM runs through `fvm` so the pinned SDK is used.
+    """
+
+    prefix = ["fvm"] if _fvm_pinned(package, root) and shutil.which("fvm") else []
+    if uses_flutter(package):
+        return [*prefix, "flutter", "test", "--coverage"]
+    return [*prefix, "dart", "run", "coverage:test_with_coverage"]
+
+
+def _project_path(source: str, package: Path, root: Path) -> str:
+    path = Path(source)
+    if not path.is_absolute():
+        path = package / path
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return source
+
+
+def rebase_lcov(text: str, package: Path, root: Path) -> str:
+    """Name each `SF:` by its path under the project root.
+
+    `flutter test` writes `lib/...` relative to the package, which is
+    ambiguous when several packages each have a `lib/`.
+    """
+
+    lines = []
+    for line in text.splitlines(keepends=True):
+        if line.startswith("SF:"):
+            ending = line[len(line.rstrip("\r\n")) :]
+            line = f"SF:{_project_path(line[3:].rstrip(), package, root)}{ending}"
+        lines.append(line)
+    return "".join(lines)
+
+
+def _dart_missing_report(package: Path, code: int) -> None:
+    hint = "" if uses_flutter(package) else " Dart needs package:coverage as a dev dependency."
+    _warn(f"No LCOV report in {package} (exit {code}).{hint} Dart coverage will score 0%.")
+
+
+def _cover_dart(root: Path, files: list[Path]) -> None:
+    """Copy each package's `coverage/lcov.info` under target/coverage/dart.
+
+    The package's own report is removed first, so a failed run cannot leave
+    an old report behind. Left in place at the project root, it would be
+    read with the same `lib/...` paths as the fresh one.
+    """
+
+    packages = dart_packages(root, files)
+    if not packages:
+        _warn("No pubspec.yaml; skipping Dart coverage.")
+        return
+    for package in packages:
+        report = _coverage_report(root, package, "dart")
+        _prepare_report(report)
+        written = package / "coverage" / "lcov.info"
+        _remove_file(written)
+        code = run_shell(dart_command(package, root), package)
+        if not written.is_file():
+            _dart_missing_report(package, code)
+            continue
+        text = written.read_text(encoding="utf-8", errors="replace")
+        report.write_text(rebase_lcov(text, package, root), encoding="utf-8")
+        if code != 0:
+            _warn(f"Dart tests exited {code} in {package}. Coverage was still recorded.")
+
+
 _COVERERS = {
     "clojure": _cover_clojure_files,
     "java": _cover_java,
@@ -944,12 +1073,23 @@ _COVERERS = {
     "rust": _cover_rust,
     "swift": _cover_swift,
     "php": _cover_php,
+    "dart": _cover_dart,
 }
 
 
 def _cover_present(root: Path, files: list[Path]) -> None:
     languages = _languages_in(files)
-    for language in ("clojure", "java", "go", "typescript", "python", "rust", "swift", "php"):
+    for language in (
+        "clojure",
+        "java",
+        "go",
+        "typescript",
+        "python",
+        "rust",
+        "swift",
+        "php",
+        "dart",
+    ):
         if language in languages:
             _COVERERS[language](root, files)
 

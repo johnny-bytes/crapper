@@ -1,6 +1,6 @@
 # crapper
 
-CRAP scores for Clojure, Java, Go, TypeScript, Rust, Python, Swift, and PHP. One run detects the language of each source file, applies that language's complexity and coverage rules, and writes the snapshot [uml-viewer](https://github.com/unclebob/uml-viewer) already reads.
+CRAP scores for Clojure, Java, Go, TypeScript, Rust, Python, Swift, PHP, and Dart. One run detects the language of each source file, applies that language's complexity and coverage rules, and writes the snapshot [uml-viewer](https://github.com/unclebob/uml-viewer) already reads.
 
 The formula is the one from [crap4clj](https://github.com/unclebob/crap4clj), [crap4java](https://github.com/unclebob/crap4java), and [crap4go](https://github.com/unclebob/crap4go):
 
@@ -54,6 +54,7 @@ uml-viewer groups entries by `:namespace` and joins each operation on `:name`. `
 | Python | the dotted module path, or `module.Class` | the function or method name |
 | Swift | the module, or `Module.Type` | the function, method, initializer, subscript, or property |
 | PHP | the namespace (`App\Foo`), or `App\Foo\Class`; the dotted file path for a function outside any namespace | the function or method name |
+| Dart | the library (`package.src.file`), or `package.src.file.Type` | the function, method, getter, operator (`operator ==`), setter (`value=`), or constructor (`User`, `User.named`) |
 
 Rename or move is a new entry. There is no identity matching across runs.
 
@@ -79,6 +80,8 @@ The namespace is the module, or `Module.Type` for a member (`Module.Outer.Inner`
 
 PHP counts `if`, `elseif`, `for`, `foreach`, `while`, `do`, `catch`, `? :` and the short `?:`, each `switch` case and `default`, each `match` arm including `default`, `&&` / `||` / `and` / `or`, `??`, and `?->`. Methods of classes, traits, and enums, and top-level functions, are entries, `__construct` included. Closures, arrow functions, and nested functions stay inside the enclosing function. Methods of an anonymous class are omitted. `*Test.php` files are tests. Coverage is the statement lines of PHPUnit's Clover report, run with Pest when `vendor/bin/pest` exists and PHPUnit otherwise, in the nearest directory that contains `composer.json`. The run sets `XDEBUG_MODE=coverage`; the project needs pcov or Xdebug, or no report is written and PHP scores 0%. A method on one line is scored by Clover's method line, which takes the place of that line's statement.
 
+Dart counts `if` (each `else if` is another `if`) and `if` in a collection literal, `for` and `for`-in (including `await for` and a collection `for`), `while`, `do`, each `catch` or `on` clause, each `case` and `default` of a `switch` statement, each arm of a `switch` expression (`_` included), `? :`, `&&`, `||`, `??`, `??=`, and null-aware access (`?.`, `?[]`, `?..`). A `||` inside a pattern (`case 1 || 2`) is part of its case; a `when` guard is an expression, so its `&&` and `||` count. `assert`, `!`, `as`, and `is` are not decisions. Top-level functions, getters, and setters are entries, and so are the methods, getters, setters, operators, and constructors (named and factory ones included) of classes, mixins, enums, extensions, and extension types. A member without a body, abstract or `external`, is not an entry; a constructor without a body is one only when it has an initializer list or redirects. Closures and local functions stay inside the enclosing function. The library is the package name from the nearest `pubspec.yaml` plus the path inside the package, with `lib/` and `.dart` removed; a member of an unnamed extension takes the extended type's name. `*_test.dart` files are tests. Generated code is skipped: `*.g.dart`, `*.freezed.dart`, `*.mocks.dart`, `*.gr.dart`, `*.config.dart`, anything under `lib/generated/`, `.dart_tool/`, and gen-l10n output (`app_localizations*.dart` in `lib/l10n/`, or the `output-dir` or `arb-dir` and `output-localization-file` that `l10n.yaml` names). Coverage is LCOV, run in each directory that contains `pubspec.yaml`, so every package of a monorepo runs on its own. A package whose `dependencies` include `flutter: sdk: flutter` runs `flutter test --coverage`; any other runs `dart run coverage:test_with_coverage`, which needs package:coverage (package:test brings it in; otherwise add it as a dev dependency), or no report is written and Dart scores 0%. When `.fvmrc` or `.fvm/` sits in the package or a directory above it inside the project, and `fvm` is installed, the command runs through `fvm`. Both tools write `coverage/lcov.info` in the package, which is removed before the run; crapper copies it to `target/coverage/dart/` with each path made relative to the project root.
+
 ## Coverage commands
 
 By default a run deletes the previous report for each language it is about to measure and regenerates it:
@@ -93,6 +96,7 @@ By default a run deletes the previous report for each language it is about to me
 | Python | `coverage run` with pytest or unittest, then `coverage lcov` | `target/coverage/python/lcov.info` |
 | Swift | `swift test --enable-code-coverage`, then `llvm-cov export` (JSON by default); or `xcodebuild test -enableCodeCoverage YES` and `xcrun xccov view --report --json` | `target/coverage/swift/**/*.json` |
 | PHP | `vendor/bin/pest` or `vendor/bin/phpunit` with `--coverage-clover`, per Composer package | `target/coverage/php/clover.xml` |
+| Dart | `flutter test --coverage` or `dart run coverage:test_with_coverage`, through `fvm` when the project pins one, per `pubspec.yaml` | `target/coverage/dart/lcov.info` |
 
 A missing tool or a failed test run scores that language at 0% and still writes the snapshot. Pass `--coverage-command` to replace those defaults with one command of your own. `--no-coverage` is the run that leaves coverage and CRAP as N/A.
 

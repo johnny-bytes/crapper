@@ -35,6 +35,9 @@ def test_language_detection():
     assert is_test_file("app.cts") is False
     assert is_test_file("app/Foo/BarTest.php") is True
     assert is_test_file("app/Foo/Bar.php") is False
+    assert language_of("lib/src/board.dart") == "dart"
+    assert is_test_file("lib/src/board_test.dart") is True
+    assert is_test_file("lib/src/board.dart") is False
 
 
 def _write(root: Path, relative: str, source: str) -> None:

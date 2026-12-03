@@ -11,6 +11,7 @@ _SOURCES = [
     ("rust", "pub fn open() {}\n", "src/lib.rs", "open"),
     ("swift", "func open() {}\n", "Sources/Demo/Box.swift", "open"),
     ("php", "<?php\nfunction boot() { return 1; }\n", "src/boot.php", "boot"),
+    ("dart", "void open() {}\n", "lib/box.dart", "open"),
 ]
 
 

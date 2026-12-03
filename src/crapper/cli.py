@@ -11,6 +11,8 @@ from crapper.analyze import analyze_files
 from crapper.coverage import CoverageBundle, load_bundle
 from crapper.discover import (
     CLOJURE_TEST_SUFFIXES,
+    DART_GENERATED_SUFFIXES,
+    DART_TEST_SUFFIX,
     GO_TEST_SUFFIX,
     JS_TEST_SUFFIXES,
     SKIP_DIRS,
@@ -33,8 +35,11 @@ _TEST_PATTERNS = ", ".join(
         "*_test.py",
         "conftest.py",
         "*Tests.swift",
+        f"*{DART_TEST_SUFFIX}",
     ]
 )
+
+_DART_GENERATED = ", ".join(f"*{suffix}" for suffix in DART_GENERATED_SUFFIXES)
 
 HELP = f"""\
 Usage: crapper [options] [path-or-filter ...]
@@ -45,7 +50,7 @@ and prints a report sorted worst first.
 
 Languages: Clojure (.clj .cljc .cljs .bb), Java (.java), Go (.go),
 TypeScript and JavaScript (.ts .tsx .mts .cts .js .jsx .mjs .cjs),
-Rust (.rs), Python (.py), Swift (.swift).
+Rust (.rs), Python (.py), Swift (.swift), Dart (.dart).
 
 Options:
   -h, --help                    Print this help and exit.
@@ -69,6 +74,9 @@ Arguments:
 
 With no paths, source files under the project root are analyzed. Directories
 named {_SKIPPED_DIRS} are skipped, as are {_TEST_PATTERNS}.
+Generated Dart is skipped too: {_DART_GENERATED}, lib/generated/,
+and gen-l10n output (app_localizations*.dart in lib/l10n/ or where
+l10n.yaml puts it).
 
 Coverage, when it is produced:
   Clojure      clj -M:cov --lcov, then Cloverage form counts or LCOV
@@ -79,6 +87,8 @@ Coverage, when it is produced:
   Python       coverage.py LCOV, via pytest or unittest, per project
   Swift        swift test --enable-code-coverage, then llvm-cov JSON;
                or xcodebuild test and xcrun xccov view --report --json
+  Dart         flutter test --coverage, or dart run coverage:test_with_coverage,
+               per pubspec.yaml, through fvm when the project pins one
 
 uml-viewer joins .metrics/crap.edn on :namespace and :name.
   Clojure      the ns, and the defn name
@@ -88,6 +98,7 @@ uml-viewer joins .metrics/crap.edn on :namespace and :name.
   Rust         crate::module, or crate::module::Type for methods
   Python       dotted module path, or module.Class for methods
   Swift        the module, or Module.Type for methods and properties
+  Dart         package.library, or package.library.Type for members
 """
 
 

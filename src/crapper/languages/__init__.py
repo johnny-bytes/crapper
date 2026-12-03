@@ -1,6 +1,7 @@
 """Per-language function extraction."""
 
 from crapper.languages.clojure import functions_in_source as clojure_functions
+from crapper.languages.dart import functions_in_source as dart_functions
 from crapper.languages.golang import functions_in_source as go_functions
 from crapper.languages.java import functions_in_source as java_functions
 from crapper.languages.php import functions_in_source as php_functions
@@ -19,6 +20,7 @@ _READERS = {
     "rust": rust_functions,
     "swift": swift_functions,
     "php": php_functions,
+    "dart": dart_functions,
 }
 
 
