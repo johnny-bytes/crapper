@@ -55,13 +55,24 @@ TEST_DIRS = {"test", "tests", "spec", "specs", "__tests__"}
 GO_TEST_SUFFIX = "_test.go"
 PHP_TEST_SUFFIX = "Test.php"
 DART_TEST_SUFFIX = "_test.dart"
+DART_TEST_DIRS = {"integration_test", "test_driver"}
 DART_GENERATED_SUFFIXES = (
     ".g.dart",
     ".freezed.dart",
     ".mocks.dart",
     ".gr.dart",
     ".config.dart",
+    ".gen.dart",
+    ".pb.dart",
+    ".pbenum.dart",
+    ".pbjson.dart",
+    ".pbserver.dart",
+    ".pbgrpc.dart",
+    ".mapper.dart",
+    ".chopper.dart",
 )
+DART_GENERATED_HEADER = "GENERATED CODE - DO NOT MODIFY BY HAND"
+DART_HEADER_LINES = 5
 L10N_DIR = "lib/l10n"
 L10N_FILE = "app_localizations"
 CLOJURE_TEST_SUFFIXES = ("_test.clj", "_test.cljc", "_test.cljs", "_test.bb")
@@ -117,6 +128,10 @@ def is_test_file(path: str | Path) -> bool:
     if name.endswith("_test.py") or (name.startswith("test_") and name.endswith(".py")):
         return True
     if _swift_test(file_path):
+        return True
+    if file_path.suffix == ".dart" and any(
+        part in DART_TEST_DIRS for part in file_path.parent.parts
+    ):
         return True
     return any(part in TEST_DIRS for part in file_path.parts)
 
@@ -174,6 +189,20 @@ def _under_lib_generated(file_path: Path) -> bool:
     return any(parents[i : i + 2] == ("lib", "generated") for i in range(len(parents)))
 
 
+def _has_generated_header(file_path: Path) -> bool:
+    try:
+        with file_path.open(encoding="utf-8", errors="replace") as handle:
+            for _ in range(DART_HEADER_LINES):
+                line = handle.readline()
+                if not line:
+                    return False
+                if DART_GENERATED_HEADER in line:
+                    return True
+    except OSError:
+        return False
+    return False
+
+
 def is_generated_file(path: str | Path) -> bool:
     """Dart sources that build_runner, intl, or gen-l10n write."""
 
@@ -185,7 +214,7 @@ def is_generated_file(path: str | Path) -> bool:
         return True
     if file_path.parent.parts[-2:] == ("lib", "l10n") and _l10n_file(name, L10N_FILE):
         return True
-    return _configured_l10n(file_path)
+    return _configured_l10n(file_path) or _has_generated_header(file_path)
 
 
 def _walk(root: Path) -> list[Path]:

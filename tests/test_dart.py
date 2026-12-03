@@ -266,6 +266,48 @@ def test_dart_files_tests_and_generated_code_are_told_apart():
     assert is_generated_file("lib/main.dart") is False
 
 
+def test_flutter_gen_protobuf_mapper_and_chopper_output_is_generated():
+    for name in (
+        "lib/gen/assets.gen.dart",
+        "lib/proto/user.pb.dart",
+        "lib/proto/user.pbenum.dart",
+        "lib/proto/user.pbjson.dart",
+        "lib/proto/user.pbserver.dart",
+        "lib/proto/user.pbgrpc.dart",
+        "lib/user.mapper.dart",
+        "lib/api.chopper.dart",
+    ):
+        assert is_generated_file(name) is True, name
+    assert is_generated_file("lib/pb.dart") is False
+    assert is_generated_file("lib/mapper.dart") is False
+
+
+def test_the_build_runner_header_marks_a_file_as_generated(tmp_path):
+    header = "// GENERATED CODE - DO NOT MODIFY BY HAND\n\npart of 'user.dart';\n"
+    marked = _write(tmp_path, "lib/user_part.dart", header)
+    late = _write(tmp_path, "lib/late.dart", "// x\n" * 4 + header)
+    deep = _write(tmp_path, "lib/deep.dart", "// x\n" * 5 + header)
+    plain = _write(tmp_path, "lib/plain.dart", "void main() {}\n")
+    other = _write(tmp_path, "tool/other.py", header)
+    assert is_generated_file(marked) is True
+    assert is_generated_file(late) is True
+    assert is_generated_file(deep) is False
+    assert is_generated_file(plain) is False
+    assert is_generated_file(other) is False
+    assert is_generated_file(tmp_path / "lib" / "missing.dart") is False
+    (tmp_path / "lib" / "folder.dart").mkdir()
+    assert is_generated_file(tmp_path / "lib" / "folder.dart") is False
+    assert iter_source_files([tmp_path / "lib"]) == [deep.resolve(), plain.resolve()]
+
+
+def test_integration_test_and_test_driver_dart_files_are_tests():
+    assert is_test_file("integration_test/app_flow.dart") is True
+    assert is_test_file("packages/app/integration_test/robots/login.dart") is True
+    assert is_test_file("test_driver/integration_test.dart") is True
+    assert is_test_file("packages/app/test_driver/main.dart") is True
+    assert is_test_file("lib/test_driver.dart") is False
+
+
 def test_discovery_skips_tests_generated_files_and_build_output(tmp_path):
     _write(tmp_path, "pubspec.yaml", _FLUTTER_PUBSPEC)
     keep = _write(tmp_path, "lib/main.dart", "void main() {}\n")
@@ -380,6 +422,25 @@ def test_fvm_runs_the_pinned_sdk_when_it_is_installed(tmp_path, monkeypatch):
     assert dart_command(package, tmp_path)[:3] == ["fvm", "dart", "run"]
     installed.clear()
     assert dart_command(package, tmp_path)[:2] == ["dart", "run"]
+
+
+def test_an_fvm_pin_without_fvm_warns_and_uses_the_global_sdk(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr("crapper.runners.shutil.which", lambda name: None)
+    package = tmp_path / "app"
+    _write(package, "pubspec.yaml", _FLUTTER_PUBSPEC)
+    _write(tmp_path, ".fvmrc", '{"flutter": "3.24.0"}\n')
+    assert dart_command(package, tmp_path) == ["flutter", "test", "--coverage"]
+    err = capsys.readouterr().err
+    assert str(package) in err
+    assert "fvm" in err
+    assert "global" in err
+
+
+def test_no_fvm_warning_without_a_pin(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr("crapper.runners.shutil.which", lambda name: None)
+    _write(tmp_path, "pubspec.yaml", _DART_PUBSPEC)
+    assert dart_command(tmp_path, tmp_path)[0] == "dart"
+    assert capsys.readouterr().err == ""
 
 
 def test_an_fvm_pin_above_the_project_root_is_ignored(tmp_path, monkeypatch):

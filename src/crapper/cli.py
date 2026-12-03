@@ -11,12 +11,17 @@ from crapper.analyze import analyze_files
 from crapper.coverage import CoverageBundle, load_bundle
 from crapper.discover import (
     CLOJURE_TEST_SUFFIXES,
+    DART_GENERATED_HEADER,
     DART_GENERATED_SUFFIXES,
+    DART_HEADER_LINES,
+    DART_TEST_DIRS,
     DART_TEST_SUFFIX,
+    PHP_TEST_SUFFIX,
     GO_TEST_SUFFIX,
     JS_TEST_SUFFIXES,
     SKIP_DIRS,
     TEST_DIRS,
+    is_generated_file,
     is_test_file,
     iter_source_files,
     language_of,
@@ -35,11 +40,13 @@ _TEST_PATTERNS = ", ".join(
         "*_test.py",
         "conftest.py",
         "*Tests.swift",
+        f"*{PHP_TEST_SUFFIX}",
         f"*{DART_TEST_SUFFIX}",
     ]
 )
 
 _DART_GENERATED = ", ".join(f"*{suffix}" for suffix in DART_GENERATED_SUFFIXES)
+_DART_TEST_DIRS = " or ".join(f"{name}/" for name in sorted(DART_TEST_DIRS))
 
 HELP = f"""\
 Usage: crapper [options] [path-or-filter ...]
@@ -50,7 +57,7 @@ and prints a report sorted worst first.
 
 Languages: Clojure (.clj .cljc .cljs .bb), Java (.java), Go (.go),
 TypeScript and JavaScript (.ts .tsx .mts .cts .js .jsx .mjs .cjs),
-Rust (.rs), Python (.py), Swift (.swift), Dart (.dart).
+Rust (.rs), Python (.py), Swift (.swift), PHP (.php), Dart (.dart).
 
 Options:
   -h, --help                    Print this help and exit.
@@ -74,7 +81,9 @@ Arguments:
 
 With no paths, source files under the project root are analyzed. Directories
 named {_SKIPPED_DIRS} are skipped, as are {_TEST_PATTERNS}.
+Dart files under {_DART_TEST_DIRS} are tests.
 Generated Dart is skipped too: {_DART_GENERATED}, lib/generated/,
+files whose first {DART_HEADER_LINES} lines contain "{DART_GENERATED_HEADER}",
 and gen-l10n output (app_localizations*.dart in lib/l10n/ or where
 l10n.yaml puts it).
 
@@ -87,6 +96,8 @@ Coverage, when it is produced:
   Python       coverage.py LCOV, via pytest or unittest, per project
   Swift        swift test --enable-code-coverage, then llvm-cov JSON;
                or xcodebuild test and xcrun xccov view --report --json
+  PHP          vendor/bin/pest or vendor/bin/phpunit --coverage-clover,
+               per composer.json
   Dart         flutter test --coverage, or dart run coverage:test_with_coverage,
                per pubspec.yaml, through fvm when the project pins one
 
@@ -275,7 +286,9 @@ def _changed_source(root: Path) -> list[Path]:
     return [
         path
         for path in _changed_files(root)
-        if language_of(path) is not None and not is_test_file(path)
+        if language_of(path) is not None
+        and not is_test_file(path)
+        and not is_generated_file(path)
     ]
 
 
@@ -284,7 +297,7 @@ def _explicit_files(existing: list[Path]) -> list[Path]:
     for path in existing:
         if path.is_dir():
             files.extend(iter_source_files([path]))
-        elif language_of(path) is not None:
+        elif language_of(path) is not None and not is_generated_file(path):
             files.append(path)
     return files
 

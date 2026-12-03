@@ -993,6 +993,15 @@ def _fvm_pinned(package: Path, root: Path) -> bool:
         current = current.parent
 
 
+def _fvm_prefix(package: Path, root: Path) -> list[str]:
+    if not _fvm_pinned(package, root):
+        return []
+    if shutil.which("fvm"):
+        return ["fvm"]
+    _warn(f"{package} pins an SDK with FVM, but fvm is not installed. Using the global SDK.")
+    return []
+
+
 def dart_command(package: Path, root: Path) -> list[str]:
     """`flutter test` for a Flutter package, else package:coverage's runner.
 
@@ -1000,7 +1009,7 @@ def dart_command(package: Path, root: Path) -> list[str]:
     FVM runs through `fvm` so the pinned SDK is used.
     """
 
-    prefix = ["fvm"] if _fvm_pinned(package, root) and shutil.which("fvm") else []
+    prefix = _fvm_prefix(package, root)
     if uses_flutter(package):
         return [*prefix, "flutter", "test", "--coverage"]
     return [*prefix, "dart", "run", "coverage:test_with_coverage"]

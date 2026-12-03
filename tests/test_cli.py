@@ -200,6 +200,11 @@ def test_help_and_unknown_option(capsys):
     assert ".test.cts" in help_text
     assert ".swift" in help_text
     assert "Module.Type" in help_text
+    assert "Swift (.swift), PHP (.php), Dart (.dart)." in help_text
+    assert "  PHP          " in help_text
+    assert "GENERATED CODE - DO NOT MODIFY BY HAND" in help_text
+    assert "integration_test" in help_text
+    assert "*Test.php" in help_text
     assert run(["--not-an-option"]) == 1
     assert run(["--root"]) == 1
     assert run(["--threshold", "nope"]) == 1
@@ -230,6 +235,33 @@ def test_selects_directories_filters_and_changed_files(tmp_path, monkeypatch, ca
     captured = capsys.readouterr()
     assert "not a git repository" in captured.err
     assert "No source files" not in captured.out
+
+
+def test_changed_and_explicit_selection_skip_generated_dart(tmp_path, monkeypatch):
+    _write(tmp_path, "pubspec.yaml", "name: app\n")
+    _write(tmp_path, "lib/user.dart", "int kept() => 1;\n")
+    _write(tmp_path, "lib/user.g.dart", "int fromSuffix() => 1;\n")
+    _write(
+        tmp_path,
+        "lib/user_part.dart",
+        "// GENERATED CODE - DO NOT MODIFY BY HAND\n\nint fromHeader() => 1;\n",
+    )
+    names = ["lib/user.dart", "lib/user.g.dart", "lib/user_part.dart"]
+    monkeypatch.setattr(
+        "crapper.cli.subprocess.run",
+        _git_status(tmp_path, "".join(f" M {name}\0" for name in names)),
+    )
+    assert run(["--root", str(tmp_path), "--no-coverage", "--changed"]) == 0
+    text = (tmp_path / ".metrics" / "crap.edn").read_text(encoding="utf-8")
+    assert ':name "kept"' in text
+    assert "fromSuffix" not in text
+    assert "fromHeader" not in text
+
+    assert run(["--root", str(tmp_path), "--no-coverage", *names]) == 0
+    text = (tmp_path / ".metrics" / "crap.edn").read_text(encoding="utf-8")
+    assert ':name "kept"' in text
+    assert "fromSuffix" not in text
+    assert "fromHeader" not in text
 
 
 def test_run_asks_for_coverage_when_it_is_enabled(tmp_path, monkeypatch):
