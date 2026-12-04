@@ -1,6 +1,9 @@
 """Dart functions, Dart discovery, and Dart coverage runs."""
 
+import json
 from pathlib import Path
+
+import pytest
 
 from crapper.cli import run
 from crapper.discover import is_generated_file, is_test_file, iter_source_files, language_of
@@ -8,6 +11,7 @@ from crapper.languages.dart import functions_in_source
 from crapper.runners import (
     dart_command,
     dart_packages,
+    dart_sdk_problem,
     rebase_lcov,
     run_coverage,
     uses_flutter,
@@ -424,22 +428,145 @@ def test_fvm_runs_the_pinned_sdk_when_it_is_installed(tmp_path, monkeypatch):
     assert dart_command(package, tmp_path)[:2] == ["dart", "run"]
 
 
-def test_an_fvm_pin_without_fvm_warns_and_uses_the_global_sdk(tmp_path, monkeypatch, capsys):
+@pytest.fixture
+def fvm_home(tmp_path, monkeypatch):
+    """An empty home with fvm on the PATH and no fvm override in the environment."""
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    for name in ("FVM_CACHE_PATH", "FVM_HOME", "XDG_CONFIG_HOME", "APPDATA"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("crapper.runners.sys.platform", "darwin")
+    monkeypatch.setattr("crapper.runners.shutil.which", lambda name: "/bin/" + name)
+    return home
+
+
+def _project(tmp_path: Path, pin: str = '{"flutter": "3.47.8"}\n') -> Path:
+    root = tmp_path / "project"
+    _write(root, "packages/app/pubspec.yaml", _FLUTTER_PUBSPEC)
+    if pin:
+        _write(root, ".fvmrc", pin)
+    return root
+
+
+def test_an_fvm_pin_without_fvm_is_a_problem(tmp_path, fvm_home, monkeypatch):
     monkeypatch.setattr("crapper.runners.shutil.which", lambda name: None)
-    package = tmp_path / "app"
-    _write(package, "pubspec.yaml", _FLUTTER_PUBSPEC)
-    _write(tmp_path, ".fvmrc", '{"flutter": "3.24.0"}\n')
-    assert dart_command(package, tmp_path) == ["flutter", "test", "--coverage"]
-    err = capsys.readouterr().err
-    assert str(package) in err
-    assert "fvm" in err
-    assert "global" in err
+    root = _project(tmp_path)
+    package = root / "packages" / "app"
+    assert dart_sdk_problem(package, root) == (
+        f"{package} pins Flutter 3.47.8 with FVM, but fvm is not installed. "
+        "Install fvm. Dart coverage will score 0%."
+    )
+
+
+def test_a_pinned_version_missing_from_the_fvm_cache_is_a_problem(tmp_path, fvm_home):
+    root = _project(tmp_path)
+    package = root / "packages" / "app"
+    assert dart_sdk_problem(package, root) == (
+        f"{package} pins Flutter 3.47.8 with FVM, but it is not installed. "
+        "Run: fvm install 3.47.8. Dart coverage will score 0%."
+    )
+    (fvm_home / "fvm" / "versions" / "3.47.9").mkdir(parents=True)
+    assert "fvm install 3.47.8" in dart_sdk_problem(package, root)
+    (fvm_home / "fvm" / "versions" / "3.47.8").mkdir()
+    assert dart_sdk_problem(package, root) is None
+
+
+def test_no_pin_is_no_problem(tmp_path, fvm_home, monkeypatch):
+    monkeypatch.setattr("crapper.runners.shutil.which", lambda name: None)
+    root = _project(tmp_path, pin="")
+    assert dart_sdk_problem(root / "packages" / "app", root) is None
+
+
+def test_the_nearest_pin_wins_and_the_legacy_config_is_read(tmp_path, fvm_home):
+    root = _project(tmp_path)
+    package = root / "packages" / "app"
+    _write(package, ".fvm/fvm_config.json", '{"flutterSdkVersion": "3.24.0"}\n')
+    assert "fvm install 3.24.0" in dart_sdk_problem(package, root)
+    (root / ".fvmrc").unlink()
+    (fvm_home / "fvm" / "versions" / "3.24.0").mkdir(parents=True)
+    assert dart_sdk_problem(package, root) is None
+
+
+def test_the_fvm_cache_path_follows_the_environment(tmp_path, fvm_home, monkeypatch):
+    root = _project(tmp_path)
+    package = root / "packages" / "app"
+    (fvm_home / "fvm" / "versions" / "3.47.8").mkdir(parents=True)
+    cache = tmp_path / "cache"
+    monkeypatch.setenv("FVM_HOME", str(cache))
+    assert dart_sdk_problem(package, root) is not None
+    (cache / "versions" / "3.47.8").mkdir(parents=True)
+    assert dart_sdk_problem(package, root) is None
+    monkeypatch.setenv("FVM_CACHE_PATH", str(tmp_path / "elsewhere"))
+    assert dart_sdk_problem(package, root) is not None
+
+
+def test_the_fvm_cache_path_follows_the_global_config(tmp_path, fvm_home, monkeypatch):
+    root = _project(tmp_path)
+    package = root / "packages" / "app"
+    cache = tmp_path / "cache"
+    (cache / "versions" / "3.47.8").mkdir(parents=True)
+    mac = fvm_home / "Library" / "Application Support" / "fvm" / ".fvmrc"
+    _write(mac.parent, mac.name, json.dumps({"cachePath": str(cache)}))
+    assert dart_sdk_problem(package, root) is None
+    monkeypatch.setattr("crapper.runners.sys.platform", "linux")
+    assert dart_sdk_problem(package, root) is not None
+    _write(fvm_home, ".config/fvm/.fvmrc", json.dumps({"cachePath": str(cache)}))
+    assert dart_sdk_problem(package, root) is None
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    assert dart_sdk_problem(package, root) is not None
+    _write(tmp_path, "xdg/fvm/.fvmrc", json.dumps({"cachePath": str(cache)}))
+    assert dart_sdk_problem(package, root) is None
+
+
+def test_a_project_link_to_an_existing_sdk_counts_as_installed(tmp_path, fvm_home):
+    root = _project(tmp_path)
+    package = root / "packages" / "app"
+    sdk = tmp_path / "sdk"
+    link = root / ".fvm" / "flutter_sdk"
+    link.parent.mkdir()
+    link.symlink_to(sdk)
+    assert dart_sdk_problem(package, root) is not None
+    sdk.mkdir()
+    assert dart_sdk_problem(package, root) is None
+    link.unlink()
+    versions = root / ".fvm" / "versions"
+    versions.mkdir()
+    (versions / "3.47.8").symlink_to(sdk)
+    assert dart_sdk_problem(package, root) is None
+
+
+def test_an_uncertain_fvm_cache_does_not_block(tmp_path, fvm_home):
+    root = _project(tmp_path, pin=json.dumps({"flutter": "3.47.8", "cachePath": "/x"}))
+    package = root / "packages" / "app"
+    assert dart_sdk_problem(package, root) is None
+    _write(root, ".fvmrc", '{"flutter": "3.47.8@beta"}')
+    assert dart_sdk_problem(package, root) is None
+    _write(root, ".fvmrc", '{"flutter": "3.47.8"}')
+    _write(fvm_home, "Library/Application Support/fvm/.fvmrc", "not json")
+    assert dart_sdk_problem(package, root) is None
+    _write(root, ".fvmrc", "not json")
+    assert dart_sdk_problem(package, root) is None
+
+
+def test_a_dart_sdk_problem_skips_the_package_run(tmp_path, fvm_home, monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr("crapper.runners.run_shell", lambda command, cwd: calls.append(command) or 0)
+    root = _project(tmp_path)
+    stale = _write(root, "target/coverage/dart/packages__app/lcov.info", "old")
+    source = _write(root, "packages/app/lib/main.dart", "void main() {}\n")
+    assert run_coverage(root, [source], None) == 0
+    assert calls == []
+    assert not stale.exists()
+    assert "fvm install 3.47.8. Dart coverage will score 0%." in capsys.readouterr().err
 
 
 def test_no_fvm_warning_without_a_pin(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr("crapper.runners.shutil.which", lambda name: None)
     _write(tmp_path, "pubspec.yaml", _DART_PUBSPEC)
     assert dart_command(tmp_path, tmp_path)[0] == "dart"
+    assert dart_sdk_problem(tmp_path, tmp_path) is None
     assert capsys.readouterr().err == ""
 
 

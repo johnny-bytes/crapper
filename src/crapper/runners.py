@@ -7,6 +7,8 @@ tool, or a failed run, scores its functions at 0%.
 from __future__ import annotations
 
 import json
+import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -45,9 +47,9 @@ def run_shell(command: str | list[str], cwd: Path) -> int:
     _warn(f"+ ({cwd}) {_show(command)}")
     try:
         if isinstance(command, str):
-            completed = subprocess.run(command, cwd=cwd, shell=True)
+            completed = subprocess.run(command, cwd=cwd, shell=True, stdin=subprocess.DEVNULL)
         else:
-            completed = subprocess.run(list(command), cwd=cwd)
+            completed = subprocess.run(list(command), cwd=cwd, stdin=subprocess.DEVNULL)
     except OSError as exc:
         _warn(f"Coverage command failed to start: {exc}")
         return 127
@@ -772,7 +774,7 @@ def xcode_test_command(project: Path, scheme: str, result: Path) -> list[str]:
 
 def _redirect(command: list[str], cwd: Path, destination: Path):
     with destination.open("w", encoding="utf-8") as stdout:
-        return subprocess.run(list(command), cwd=cwd, stdout=stdout)
+        return subprocess.run(list(command), cwd=cwd, stdout=stdout, stdin=subprocess.DEVNULL)
 
 
 def write_command_output(command: list[str], cwd: Path, destination: Path) -> int:
@@ -982,23 +984,132 @@ def uses_flutter(package: Path) -> bool:
     return False
 
 
-def _fvm_pinned(package: Path, root: Path) -> bool:
+def _read_json(path: Path) -> dict | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _fvm_config(directory: Path) -> Path | None:
+    """fvm 3 lets the legacy file win: it rewrites `.fvmrc` from it."""
+
+    for path in (directory / ".fvm" / "fvm_config.json", directory / ".fvmrc"):
+        if path.is_file():
+            return path
+    return None
+
+
+def _fvm_pin(package: Path, root: Path) -> tuple[Path, dict | None] | None:
+    """The directory of the nearest FVM pin and its config, None when unreadable.
+
+    A `.fvm` directory without a config file still pins, but fvm looks further
+    up for the version, so the search goes on.
+    """
+
     current = package.resolve()
     root = root.resolve()
+    bare = None
     while True:
-        if (current / ".fvmrc").is_file() or (current / ".fvm").is_dir():
-            return True
+        config = _fvm_config(current)
+        if config is not None:
+            return current, _read_json(config)
+        if bare is None and (current / ".fvm").is_dir():
+            bare = (current, None)
         if current == root or current.parent == current:
-            return False
+            return bare
         current = current.parent
 
 
+def _pinned_version(config: dict | None) -> str | None:
+    if config is None:
+        return None
+    version = config.get("flutterSdkVersion") or config.get("flutter")
+    return version if isinstance(version, str) and version else None
+
+
+def _fvm_global_config() -> Path | None:
+    """Where fvm 3 keeps its own `.fvmrc`."""
+
+    if sys.platform == "win32":
+        appdata = os.environ.get("APPDATA")
+        return Path(appdata, "fvm", ".fvmrc") if appdata else None
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "fvm" / ".fvmrc"
+    base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+    return Path(base, "fvm", ".fvmrc")
+
+
+def _fvm_cache(project_config: dict) -> Path | None:
+    """fvm's cache directory, or None when it cannot be told for sure."""
+
+    # fvm 3.0.3 ignores a project's cachePath; later releases may not.
+    if "cachePath" in project_config:
+        return None
+    for name in ("FVM_CACHE_PATH", "FVM_HOME"):
+        if os.environ.get(name):
+            return Path(os.environ[name])
+    path = _fvm_global_config()
+    if path is None:
+        return None
+    if not path.exists():
+        return Path.home() / "fvm"
+    config = _read_json(path)
+    if config is None:
+        return None
+    cache = config.get("cachePath")
+    if cache is None:
+        return Path.home() / "fvm"
+    return Path(cache) if isinstance(cache, str) and cache else None
+
+
+# A channel, release, or commit names its cache directory as-is. A fork or
+# `version@channel` may not, so it is never reported missing.
+_FVM_CACHE_NAME = re.compile(r"[0-9A-Za-z][0-9A-Za-z._+-]*")
+
+
+def _fvm_installed(version: str, directory: Path, config: dict) -> bool | None:
+    if not _FVM_CACHE_NAME.fullmatch(version):
+        return None
+    links = directory / ".fvm"
+    if (links / "versions" / version).is_dir() or (links / "flutter_sdk").is_dir():
+        return True
+    cache = _fvm_cache(config)
+    if cache is None:
+        return None
+    return (cache / "versions" / version).is_dir()
+
+
+def dart_sdk_problem(package: Path, root: Path) -> str | None:
+    """Why the package's FVM-pinned SDK cannot run, or None when it can.
+
+    A missing SDK makes fvm ask on the terminal whether to install it, and
+    the global SDK may not resolve the pinned lock, or may rewrite it.
+    """
+
+    pin = _fvm_pin(package, root)
+    if pin is None:
+        return None
+    directory, config = pin
+    version = _pinned_version(config)
+    if not shutil.which("fvm"):
+        sdk = f"Flutter {version}" if version else "a Flutter SDK"
+        return (
+            f"{package} pins {sdk} with FVM, but fvm is not installed. "
+            "Install fvm. Dart coverage will score 0%."
+        )
+    if version is None or _fvm_installed(version, directory, config) is not False:
+        return None
+    return (
+        f"{package} pins Flutter {version} with FVM, but it is not installed. "
+        f"Run: fvm install {version}. Dart coverage will score 0%."
+    )
+
+
 def _fvm_prefix(package: Path, root: Path) -> list[str]:
-    if not _fvm_pinned(package, root):
-        return []
-    if shutil.which("fvm"):
+    if _fvm_pin(package, root) is not None and shutil.which("fvm"):
         return ["fvm"]
-    _warn(f"{package} pins an SDK with FVM, but fvm is not installed. Using the global SDK.")
     return []
 
 
@@ -1006,7 +1117,8 @@ def dart_command(package: Path, root: Path) -> list[str]:
     """`flutter test` for a Flutter package, else package:coverage's runner.
 
     Both write `coverage/lcov.info` in the package. A project pinned with
-    FVM runs through `fvm` so the pinned SDK is used.
+    FVM runs through `fvm` so the pinned SDK is used; `dart_sdk_problem`
+    says whether it can.
     """
 
     prefix = _fvm_prefix(package, root)
@@ -1061,6 +1173,10 @@ def _cover_dart(root: Path, files: list[Path]) -> None:
     for package in packages:
         report = _coverage_report(root, package, "dart")
         _prepare_report(report)
+        problem = dart_sdk_problem(package, root)
+        if problem:
+            _warn(problem)
+            continue
         written = package / "coverage" / "lcov.info"
         _remove_file(written)
         code = run_shell(dart_command(package, root), package)

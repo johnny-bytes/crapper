@@ -1,4 +1,5 @@
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -330,6 +331,20 @@ def test_run_shell_returns_the_child_status_and_reports_a_failed_start(tmp_path,
     assert "failed to start" in capsys.readouterr().err
 
 
+def test_coverage_commands_run_with_stdin_closed(tmp_path, monkeypatch):
+    seen = []
+
+    def record(*_args, **kwargs):
+        seen.append(kwargs.get("stdin"))
+        return subprocess.CompletedProcess([], 0)
+
+    monkeypatch.setattr("crapper.runners.subprocess.run", record)
+    run_shell(["fvm", "dart", "test"], tmp_path)
+    run_shell("make cover", tmp_path)
+    write_command_output(["llvm-cov"], tmp_path, tmp_path / "out.json")
+    assert seen == [subprocess.DEVNULL] * 3
+
+
 def test_clean_removes_a_stale_directory_and_ignores_a_missing_one(tmp_path):
     coverage = tmp_path / "target" / "coverage"
     stale = coverage / "old"
@@ -507,7 +522,7 @@ def test_python_coverage_module_missing_is_reported(tmp_path, monkeypatch, capsy
 def test_an_argument_vector_is_not_a_shell(tmp_path, monkeypatch):
     seen = []
 
-    def fake(command, cwd, shell=False):
+    def fake(command, cwd, shell=False, stdin=None):
         seen.append((command, shell))
 
         class Done:
@@ -581,7 +596,7 @@ def test_an_empty_language_directory_is_kept(tmp_path):
 
 
 def test_command_output_can_be_written_twice_under_nested_parents(tmp_path, monkeypatch):
-    def fake_run(command, cwd, stdout):
+    def fake_run(command, cwd, stdout, stdin=None):
         stdout.write("ok")
 
         class Completed:

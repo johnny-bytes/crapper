@@ -1112,7 +1112,7 @@ def test_show_bin_path_falls_back_when_it_does_not_name_a_product(tmp_path, monk
 def test_command_output_is_the_report_file(tmp_path, monkeypatch):
     from crapper.runners import write_command_output
 
-    def fake_run(command, cwd, stdout):
+    def fake_run(command, cwd, stdout, stdin=None):
         stdout.write('{"ok": true}')
 
         class Completed:
